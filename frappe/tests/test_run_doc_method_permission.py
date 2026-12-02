@@ -110,3 +110,102 @@ class TestRunDocMethodPermission(IntegrationTestCase):
 				docs=self.forged_approval(),
 				args={"name": frappe.generate_hash()},
 			)
+
+
+@frappe.whitelist()
+def get_title_for_test(self):
+	return self.title
+
+
+class TestRunDocMethodOnSubmittedDocument(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		if not frappe.db.exists("Role", "Submitted Doc Reader"):
+			frappe.get_doc(
+				{"doctype": "Role", "role_name": "Submitted Doc Reader", "desk_access": 1}
+			).insert()
+		cls.doctype = (
+			new_doctype(
+				is_submittable=1,
+				fields=[{"label": "Title", "fieldname": "title", "fieldtype": "Data", "allow_on_submit": 1}],
+				permissions=[
+					{
+						"role": "System Manager",
+						"read": 1,
+						"write": 1,
+						"create": 1,
+						"submit": 1,
+						"cancel": 1,
+					},
+					{"role": "Submitted Doc Reader", "read": 1},
+				],
+			)
+			.insert()
+			.name
+		)
+		from frappe.model.document import Document
+
+		Document.get_title_for_test = get_title_for_test
+		cls.addClassCleanup(delattr, Document, "get_title_for_test")
+
+	def setUp(self):
+		self.addCleanup(frappe.set_user, "Administrator")
+		self.reader = self.make_user("Submitted Doc Reader")
+		self.submitter = self.make_user("System Manager")
+
+		frappe.set_user(self.submitter.name)
+		self.record = frappe.get_doc({"doctype": self.doctype, "title": "stored"}).insert()
+		self.record.submit()
+
+		previous_request = getattr(frappe.local, "request", None)
+		previous_response = frappe.local.response
+		self.addCleanup(setattr, frappe.local, "response", previous_response)
+		if previous_request is None:
+			self.addCleanup(lambda: hasattr(frappe.local, "request") and delattr(frappe.local, "request"))
+		else:
+			self.addCleanup(setattr, frappe.local, "request", previous_request)
+		frappe.local.request = frappe._dict(method="POST")
+		frappe.local.response = frappe._dict(docs=[])
+
+	def make_user(self, role):
+		user = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": f"{frappe.generate_hash()}@example.com",
+				"first_name": "Submitted Doc",
+				"send_welcome_email": 0,
+				"roles": [{"role": role}],
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(lambda: frappe.delete_doc("User", user.name, force=True, ignore_permissions=True))
+		return user
+
+	def run_as(self, user, values=None):
+		frappe.set_user(user.name)
+		docs = {**self.record.as_dict(), **(values or {})}
+		run_doc_method("get_title_for_test", docs=frappe.as_json(docs))
+		return frappe.local.response.get("message")
+
+	def test_reader_can_run_method_on_submitted_document(self):
+		self.assertEqual(self.run_as(self.reader), "stored")
+
+	def test_reader_values_are_not_applied_to_submitted_document(self):
+		self.assertEqual(self.run_as(self.reader, {"title": "sent by reader"}), "stored")
+
+	def test_submitter_values_are_still_applied(self):
+		self.assertEqual(self.run_as(self.submitter, {"title": "sent by submitter"}), "sent by submitter")
+
+	def test_submitter_still_gets_modified_check(self):
+		self.assertRaises(
+			frappe.TimestampMismatchError,
+			self.run_as,
+			self.submitter,
+			{"modified": "2000-01-01 00:00:00"},
+		)
+
+	def test_v2_get_lets_reader_run_method_on_submitted_document(self):
+		frappe.set_user(self.reader.name)
+		frappe.local.request = frappe._dict(method="GET")
+		document = {**self.record.as_dict(), "title": "sent by reader"}
+		self.assertEqual(run_doc_method_v2("get_title_for_test", document), "stored")
