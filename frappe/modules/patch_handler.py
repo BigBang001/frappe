@@ -180,13 +180,18 @@ def reload_doc(args):
 def run_single(patchmodule=None, method=None, methodargs=None, force=False):
 	from frappe import conf
 
-	# don't write txt files
+	# don't write txt files while the patch runs, then restore the site's setting
+	# so later migrate steps (e.g. fixture sync) see the configured value
+	developer_mode = conf.developer_mode
 	conf.developer_mode = 0
 
-	if force or method or not executed(patchmodule):
-		return execute_patch(patchmodule, method, methodargs)
-	else:
-		return True
+	try:
+		if force or method or not executed(patchmodule):
+			return execute_patch(patchmodule, method, methodargs)
+		else:
+			return True
+	finally:
+		conf.developer_mode = developer_mode
 
 
 def execute_patch(patchmodule: str, method=None, methodargs=None):
