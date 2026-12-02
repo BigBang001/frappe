@@ -21,7 +21,13 @@ from frappe import _, cint, cstr, get_newargs, is_whitelisted
 from frappe.api import discovery
 from frappe.core.doctype.server_script.server_script_utils import get_server_script_map
 from frappe.database.utils import DefaultOrderBy
-from frappe.handler import is_valid_http_method, resolve_method, run_server_script, upload_file
+from frappe.handler import (
+	get_doc_for_method_call,
+	is_valid_http_method,
+	resolve_method,
+	run_server_script,
+	upload_file,
+)
 from frappe.mcp import handle as handle_mcp
 from frappe.model.utils import is_virtual_doctype
 from frappe.utils import sbool
@@ -776,8 +782,7 @@ def run_doc_method(method: str, document: dict[str, Any] | str, kwargs=None):
 		frappe.has_permission(doc.doctype, ptype, doc.name, throw=True)
 	else:
 		doc.check_permission(ptype)
-	doc._original_modified = doc.modified
-	doc.check_if_latest()
+	doc = get_doc_for_method_call(doc, stored)
 
 	method_obj = getattr(doc, method)
 	fn = getattr(method_obj, "__func__", method_obj)

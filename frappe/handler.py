@@ -347,6 +347,21 @@ def get_attr(cmd):
 	return method
 
 
+def get_doc_for_method_call(doc, stored):
+	"""Return the document a whitelisted method should run on, given the copy the client sent.
+
+	A user who can't update a submitted document gets the stored copy, the same as when the
+	method is called with `dt` and `dn`: the values they sent can't be saved, and `check_if_latest`
+	would refuse them for lacking submit permission. Everyone else keeps the client's copy, after
+	checking that it isn't stale and that its docstatus change is allowed."""
+	if stored and doc.docstatus.is_submitted() and not frappe.has_permission(doc.doctype, "submit", doc.name):
+		return frappe.get_doc(doc.doctype, doc.name)
+
+	doc._original_modified = doc.modified
+	doc.check_if_latest()
+	return doc
+
+
 def run_doc_method(method, docs=None, dt=None, dn=None, arg=None, args=None):
 	"""run a whitelisted controller method"""
 	from inspect import signature
@@ -366,12 +381,13 @@ def run_doc_method(method, docs=None, dt=None, dn=None, arg=None, args=None):
 	else:
 		docs = frappe.parse_json(docs)
 		doc = frappe.get_doc(docs)
-		if not doc.is_new() or doc.meta.issingle or frappe.db.exists(doc.doctype, doc.name):
+		stored = not doc.is_new() or doc.meta.issingle or frappe.db.exists(doc.doctype, doc.name)
+		if stored:
 			frappe.has_permission(doc.doctype, "read", doc.name, throw=True)
 		else:
 			doc.check_permission("read")
-		doc._original_modified = doc.modified
-		doc.check_if_latest()
+
+		doc = get_doc_for_method_call(doc, stored)
 
 	if not doc:
 		frappe.throw_permission_error()
