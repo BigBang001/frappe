@@ -683,7 +683,6 @@ class FormTimeline extends BaseTimeline {
 
 	setup_comment_actions(comment_wrapper, doc) {
 		let edit_wrapper = $(`<div class="comment-edit-box">`).hide();
-		let edit_box = this.make_editable(edit_wrapper);
 		let content_wrapper = comment_wrapper.find(".content");
 		let more_actions_wrapper = comment_wrapper.find(".more-actions");
 
@@ -708,21 +707,29 @@ class FormTimeline extends BaseTimeline {
 		`).click(() => edit_button.toggle_edit_mode());
 		dismiss_button.hide();
 
-		edit_box.set_value(doc.content);
+		// The editor is made on the first Edit, not for every comment when the form loads:
+		// filling one with a very large comment can freeze the page.
+		let edit_box;
+		const get_edit_box = () => {
+			if (edit_box) return edit_box;
 
-		edit_box.on_submit = (value) => {
-			content_wrapper.empty();
-			content_wrapper.append(value);
-			edit_button.prop("disabled", true);
-			edit_box.quill.enable(false);
+			edit_box = this.make_editable(edit_wrapper);
+			edit_box.set_value(doc.content);
+			edit_box.on_submit = (value) => {
+				content_wrapper.empty();
+				content_wrapper.append(value);
+				edit_button.prop("disabled", true);
+				edit_box.quill.enable(false);
 
-			doc.content = value;
-			this.update_comment(doc.name, value)
-				.then(edit_button.toggle_edit_mode)
-				.finally(() => {
-					edit_button.prop("disabled", false);
-					edit_box.quill.enable(true);
-				});
+				doc.content = value;
+				this.update_comment(doc.name, value)
+					.then(edit_button.toggle_edit_mode)
+					.finally(() => {
+						edit_button.prop("disabled", false);
+						edit_box.quill.enable(true);
+					});
+			};
+			return edit_box;
 		};
 
 		content_wrapper.after(edit_wrapper);
@@ -734,12 +741,13 @@ class FormTimeline extends BaseTimeline {
 			edit_button = $(
 				`<button class="btn edit btn-link action-btn">${__("Edit")}</a>`
 			).click(() => {
-				edit_button.edit_mode ? edit_box.submit() : edit_button.toggle_edit_mode();
+				edit_button.edit_mode ? get_edit_box().submit() : edit_button.toggle_edit_mode();
 			});
 		}
 
 		edit_button.toggle_edit_mode = () => {
 			edit_button.edit_mode = !edit_button.edit_mode;
+			if (edit_button.edit_mode) get_edit_box();
 			edit_button.text(edit_button.edit_mode ? __("Save") : __("Edit"));
 			more_actions_wrapper.toggle(!edit_button.edit_mode);
 			dismiss_button.toggle(edit_button.edit_mode);
